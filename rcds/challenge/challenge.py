@@ -147,7 +147,15 @@ class Challenge:
         Render the challenge's description template to a string
         """
 
-        return self.project.jinja_env.from_string(self.config["description"]).render(
+        return self.render_template(self.config["description"])
+
+    def render_template(self, template: str) -> str:
+        """
+        Render a Jinja template string with this challenge's context (the same
+        context the description is rendered with)
+        """
+
+        return self.project.jinja_env.from_string(template).render(
             deep_merge(
                 dict(),
                 {"challenge": self.config},

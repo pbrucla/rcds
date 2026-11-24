@@ -2,7 +2,7 @@ import os
 from hashlib import sha256
 from pathlib import Path
 import re
-from typing import Any, Dict, Set
+from typing import Any, Dict, Optional, Set
 
 import rcds
 import rcds.backend
@@ -63,6 +63,54 @@ class ScoreboardBackend(rcds.backend.BackendScoreboard):
             "default": 0,
         }
 
+        # adminBot (rCTF v2 only)
+        # No "default" keywords in here: the default-filling validator would call
+        # setdefault() on an explicit `adminBot: null`.
+        admin_bot_properties = {
+            "code": {
+                "type": "string",
+                "description": "Inline admin bot handler source.",
+            },
+            "file": {
+                "type": "string",
+                "description": (
+                    "Path to the admin bot handler source, relative to the"
+                    " challenge directory."
+                ),
+            },
+            "template": {
+                "type": "boolean",
+                "description": (
+                    "Render the handler source as a Jinja template with the same"
+                    " context as the description. Defaults to false."
+                ),
+            },
+        }
+        schema["properties"]["adminBot"] = {
+            "description": (
+                "rCTF v2 admin bot handler for this challenge. Provide exactly one"
+                " of `code` or `file`. Set to null to remove the handler from"
+                " rCTF; omit to leave whatever rCTF currently has untouched."
+            ),
+            "oneOf": [
+                {"type": "null"},
+                {
+                    "type": "object",
+                    "properties": admin_bot_properties,
+                    "additionalProperties": False,
+                    "required": ["code"],
+                    "not": {"required": ["file"]},
+                },
+                {
+                    "type": "object",
+                    "properties": admin_bot_properties,
+                    "additionalProperties": False,
+                    "required": ["file"],
+                    "not": {"required": ["code"]},
+                },
+            ],
+        }
+
         schema["required"] += ["author", "category", "tiebreakEligible", "sortWeight"]
 
     def commit(self, dry_run: bool = False, partial: bool = False) -> bool:
@@ -116,6 +164,31 @@ class ScoreboardBackend(rcds.backend.BackendScoreboard):
                 raise RuntimeError(
                     'Unexpected content in "flag" key on challenge config'
                 )
+        admin_bot = challenge.config.get("adminBot")
+        if isinstance(admin_bot, dict) and "file" in admin_bot:
+            path = challenge.root / admin_bot["file"]
+            if not path.is_file():
+                raise ValueError(
+                    f"{challenge.config['id']}: `adminBot.file` references file"
+                    f" \"{admin_bot['file']}\" which does not exist"
+                )
+
+    def get_admin_bot_code(self, challenge: rcds.Challenge) -> Optional[str]:
+        """
+        Resolve the challenge's admin bot handler source (inline or from file),
+        rendering it as a template if requested. Returns None if `adminBot` is
+        null or absent.
+        """
+        admin_bot = challenge.config.get("adminBot")
+        if not isinstance(admin_bot, dict):
+            return None
+        if "file" in admin_bot:
+            code = (challenge.root / admin_bot["file"]).read_text()
+        else:
+            code = admin_bot["code"]
+        if admin_bot.get("template", False):
+            code = challenge.render_template(code)
+        return code
 
     def preprocess_challenge(self, challenge: rcds.Challenge, partial: bool = False) -> None:
         chall_id = challenge.config["id"]
@@ -199,6 +272,12 @@ class ScoreboardBackend(rcds.backend.BackendScoreboard):
         ]
 
         self._adminv1.put_challenge(chall_id, rctf_challenge)
+
+        # The v1 API has no admin bot field, so the handler goes through the v2
+        # API. Absent key = leave rCTF's current handler alone; null = remove it.
+        if "adminBot" in challenge.config:
+            code = self.get_admin_bot_code(challenge)
+            self._adminv1.put_challenge_admin_bot(chall_id, code)
 
 
 class BackendsInfo(rcds.backend.BackendsInfo):

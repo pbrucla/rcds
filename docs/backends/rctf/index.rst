@@ -30,6 +30,31 @@ tiebreakers. Defaults to ``true``.
 ``sortWeight`` (number): rCTF sort weight parameter. Ignored if the challenge is
 listed in the global ``sortOrder`` option. Defaults to ``0``.
 
+``adminBot`` (object or null, rCTF v2 only): the challenge's admin bot handler.
+Provide exactly one of:
+
+- ``code``: the handler's TypeScript source, inline.
+- ``file``: path to the handler source, relative to the challenge directory.
+
+Set ``template: true`` to render the source as a Jinja template with the same
+context as the description (for example ``{{ challenge.id }}`` or ``{{ host }}``).
+It defaults to ``false`` because handler code often contains ``{{`` or ``{%``.
+
+The handler is uploaded through rCTF's v2 admin API after the rest of the
+challenge, and rCTF validates it with the admin bot worker; a rejected handler
+stops the deploy with rCTF's error message. Leaving ``adminBot`` out keeps
+whatever handler rCTF already has (for example one set in the admin UI), while
+``adminBot: null`` removes it.
+
+.. code-block:: yaml
+
+    adminBot:
+      file: admin-bot.ts
+      template: true
+
+The handler source is visible to players, so read the flag from
+``ctx.job.flags`` instead of writing it into the code.
+
 Options Reference
 -----------------
 
