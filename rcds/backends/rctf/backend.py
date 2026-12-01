@@ -9,6 +9,11 @@ import rcds.backend
 from rcds.util import deep_merge, load_any
 from rcds.util.jsonschema import DefaultValidatingDraft7Validator
 
+from rcds.backends.k8s.rctf_admin_bot_env import (
+    collect_rctf_admin_bot_environment,
+    missing_option_error,
+)
+
 from .rctf import RCTFAdminV1
 
 options_schema_validator = DefaultValidatingDraft7Validator(
@@ -85,6 +90,17 @@ class ScoreboardBackend(rcds.backend.BackendScoreboard):
                     " context as the description. Defaults to false."
                 ),
             },
+            "environment": {
+                "type": "object",
+                "description": (
+                    "Environment variables for the admin bot worker, written to"
+                    " the Kubernetes Secret set by the k8s backend's"
+                    " `rctfAdminBotEnvironment` option. They are never sent to"
+                    " rCTF."
+                ),
+                "propertyNames": {"pattern": "^[A-Za-z_][A-Za-z0-9_]*$"},
+                "additionalProperties": {"type": "string"},
+            },
         }
         schema["properties"]["adminBot"] = {
             "description": (
@@ -117,6 +133,8 @@ class ScoreboardBackend(rcds.backend.BackendScoreboard):
         # Validate challenges
         for challenge in self._project.challenges.values():
             self.validate_challenge(challenge)
+
+        self.check_admin_bot_environment()
 
         for challenge in self._project.challenges.values():
             self.preprocess_challenge(challenge, partial=partial)
@@ -172,6 +190,19 @@ class ScoreboardBackend(rcds.backend.BackendScoreboard):
                     f"{challenge.config['id']}: `adminBot.file` references file"
                     f" \"{admin_bot['file']}\" which does not exist"
                 )
+
+    def check_admin_bot_environment(self) -> None:
+        """
+        The k8s backend writes `adminBot.environment` to a Secret. It runs before
+        this backend and checks the same things, but this catches projects with
+        no k8s backend, where the variables would otherwise be silently dropped.
+        """
+        env = collect_rctf_admin_bot_environment(self._project.challenges.values())
+        if env and not any(
+            getattr(backend, "has_rctf_admin_bot_environment", False)
+            for backend in self._project.container_backends.values()
+        ):
+            raise missing_option_error(env)
 
     def get_admin_bot_code(self, challenge: rcds.Challenge) -> Optional[str]:
         """

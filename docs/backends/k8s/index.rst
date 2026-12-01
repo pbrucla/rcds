@@ -35,6 +35,67 @@ the ``annotations`` key, and affinity and tolerations on pods can be set through
 
 See the :ref:`backends/k8s#reference` for more details.
 
+.. _backends/k8s#rctf-admin-bot:
+
+rCTF Admin Bot Environment
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+With the ``rctf`` backend, challenges can set ``adminBot.environment``:
+variables for the rCTF v2 admin bot worker, such as an admin password that the
+handler reads from ``process.env``. The ``rctfAdminBotEnvironment`` option
+names a Secret that this backend writes them to, for the worker to load with
+``envFrom``:
+
+.. code-block:: yaml
+
+    # rcds.yaml
+    - resolve: k8s
+      options:
+        rctfAdminBotEnvironment:
+          namespace: rctf-admin-bot
+          secret: admin-bot-challenge-env
+          deployment: admin-bot  # optional, restarted when values change
+
+    # worker Deployment
+    envFrom:
+      - secretRef:
+          name: admin-bot-challenge-env
+
+Variables from every visible challenge are merged into the one Secret,
+including challenges this backend doesn't deploy containers for, and it is
+written even when this backend has nothing else to deploy. Two challenges may
+set the same variable only to the same value, and a deploy that sets a variable
+without this option fails. Both are checked before anything in the cluster is
+changed. A full deploy replaces the Secret's contents, removing variables no
+challenge sets any more; a partial deploy (``-c``) only adds or updates the
+deployed challenges' variables. rcds owns the Secret's contents, so keep the
+worker's own settings, such as ``RCTF_SECRET_KEY``, in a separate Secret.
+``rcds deploy -D`` doesn't write it.
+
+The worker only reads its environment at startup. When ``deployment`` is set,
+rcds restarts it by changing an annotation on its pod template whenever the
+Secret's contents change; otherwise, restart it yourself. The Secret uses the
+same ``kubeContext`` as everything else, and the ClusterRole below doesn't
+cover Secrets, so also grant access in the worker's namespace:
+
+.. code-block:: yaml
+
+    apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: rcds-admin-bot-env
+      namespace: rctf-admin-bot
+    rules:
+    - apiGroups: [""]
+      resources: ["secrets"]
+      resourceNames: ["admin-bot-challenge-env"]
+      verbs: ["get", "update", "patch"]
+    - apiGroups: [""]
+      resources: ["secrets"]
+      verbs: ["create"]
+
+Bind it to the same user or service account as the ClusterRole.
+
 Recommended Cluster Configuration
 ---------------------------------
 

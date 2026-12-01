@@ -45,5 +45,27 @@ properties:
     type: object
     description: >-
       Kubernetes affinities applied to challenge pods.
+  rctfAdminBotEnvironment:
+    type: object
+    description: >-
+      Kubernetes Secret that challenges' `adminBot.environment` variables are
+      written to, for the rCTF v2 admin bot worker to load with `envFrom`
+    properties:
+      namespace:
+        type: string
+        description: >-
+          Namespace of the Secret and of the worker Deployment
+      secret:
+        type: string
+        description: >-
+          Name of the Secret. rcds owns its contents, so don't share it with
+          other settings
+      deployment:
+        type: string
+        description: >-
+          Name of the worker Deployment, restarted when the Secret's contents
+          change. If unset, restart the worker yourself
+    required: ['namespace', 'secret']
+    additionalProperties: false
 required:
   - domain

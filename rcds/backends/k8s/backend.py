@@ -1,6 +1,6 @@
 import itertools
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import yaml
 from jinja2 import Environment, Template
@@ -13,6 +13,11 @@ from rcds.util.jsonschema import DefaultValidatingDraft7Validator
 
 from .jinja import jinja_env
 from .manifests import AnyManifest, ensure_seccomp_profiles, sync_manifests
+from .rctf_admin_bot_env import (
+    AdminBotEnvSync,
+    collect_rctf_admin_bot_environment,
+    missing_option_error,
+)
 
 options_schema_validator = DefaultValidatingDraft7Validator(
     schema=load_any(Path(__file__).parent / "options.schema.yaml")
@@ -25,6 +30,7 @@ class ContainerBackend(rcds.backend.BackendContainerRuntime):
     _namespace_template: Template
     _jinja_env: Environment
     _seccomp_profile_root: Path
+    _rctf_admin_bot_env_sync: Optional[AdminBotEnvSync]
 
     def __init__(self, project: rcds.Project, options: Dict[str, Any]):
         self._project = project
@@ -41,6 +47,36 @@ class ContainerBackend(rcds.backend.BackendContainerRuntime):
         config.load_kube_config(context=self._options.get("kubeContext", None))
         
         self._seccomp_profile_root = self._project.root / ".rcds" / "seccompProfiles"
+
+        self._rctf_admin_bot_env_sync = (
+            AdminBotEnvSync(self._options["rctfAdminBotEnvironment"])
+            if "rctfAdminBotEnvironment" in self._options
+            else None
+        )
+
+    @property
+    def has_rctf_admin_bot_environment(self) -> bool:
+        return self._rctf_admin_bot_env_sync is not None
+
+    def sync_rctf_admin_bot_environment(
+        self, dry_run: bool = False, partial: bool = False
+    ) -> None:
+        """
+        Write every visible challenge's `adminBot.environment` to the Secret set
+        by the `rctfAdminBotEnvironment` option. This covers all challenges, not
+        only those deployed by this backend, so `rcds deploy` calls it even when
+        this backend has no challenges to commit.
+        """
+        env = collect_rctf_admin_bot_environment(self._project.challenges.values())
+        if self._rctf_admin_bot_env_sync is None:
+            if env:
+                raise missing_option_error(env)
+            return
+        if dry_run:
+            names = ", ".join(sorted(env)) or "(none)"
+            print(f"Dry run: not writing rCTF admin bot environment: {names}")
+            return
+        self._rctf_admin_bot_env_sync.sync(env, partial=partial)
 
     def patch_challenge_schema(self, schema: Dict[str, Any]):
         schema["properties"]["containers"]["additionalProperties"]["properties"][
@@ -77,6 +113,9 @@ class ContainerBackend(rcds.backend.BackendContainerRuntime):
             for p in self.collect_seccomp_rule_paths(chall)
         ]
         # TODO: auto assignment of expose params
+        # Before any other change, so a conflict or missing option stops the
+        # deploy before anything in the cluster is touched
+        self.sync_rctf_admin_bot_environment(dry_run=dry_run, partial=partial)
         manifests = list(
             itertools.chain.from_iterable(
                 map(

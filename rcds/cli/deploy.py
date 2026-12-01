@@ -81,6 +81,15 @@ def deploy(no_docker: bool, always_rebuild: bool, challenge_dir: list[str]) -> N
                 backend.commit(dry_run=no_docker, partial=partial)
         else:
             click.echo("WARN: no challenges assigned to any container backend, skipping...")
+        # The k8s backend also writes the rCTF admin bot Secret, which covers
+        # challenges it doesn't deploy, so do that even when it was skipped
+        for backend_name, backend in project.container_backends.items():
+            if backend_name not in backends_with_challenges and hasattr(
+                backend, "sync_rctf_admin_bot_environment"
+            ):
+                backend.sync_rctf_admin_bot_environment(
+                    dry_run=no_docker, partial=partial
+                )
     else:
         click.echo("WARN: no container backend, skipping...")
     if project.scoreboard_backend is not None:

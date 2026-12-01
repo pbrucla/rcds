@@ -55,6 +55,22 @@ whatever handler rCTF already has (for example one set in the admin UI), while
 The handler source is visible to players, so read the flag from
 ``ctx.job.flags`` instead of writing it into the code.
 
+Secrets such as an admin password go in ``adminBot.environment`` instead, and
+the handler reads them from ``process.env``. These variables are never sent to
+rCTF: the ``k8s`` backend writes them to a Kubernetes Secret for the admin bot
+worker, which needs its ``rctfAdminBotEnvironment`` option (see
+:ref:`backends/k8s#rctf-admin-bot`).
+
+.. code-block:: yaml
+
+    # example challenge.yaml (for purell)
+    adminBot:
+      file: admin-bot.ts
+      environment:
+        CHALL_PURELL_ADMINPW: "..."
+
+A deploy that sets these variables without that option fails.
+
 Options Reference
 -----------------
 
