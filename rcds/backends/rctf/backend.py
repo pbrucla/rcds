@@ -9,12 +9,12 @@ import rcds.backend
 from rcds.util import deep_merge, load_any
 from rcds.util.jsonschema import DefaultValidatingDraft7Validator
 
-from rcds.backends.k8s.rctf_admin_bot_env import (
-    collect_rctf_admin_bot_environment,
+from rcds.backends.k8s.rctf_v2_admin_bot_env import (
+    collect_rctf_v2_admin_bot_environment,
     missing_option_error,
 )
 
-from .rctf import RCTFAdminV1
+from .rctf import RCTFAdmin
 
 options_schema_validator = DefaultValidatingDraft7Validator(
     schema=load_any(Path(__file__).parent / "options.schema.yaml")
@@ -24,7 +24,7 @@ options_schema_validator = DefaultValidatingDraft7Validator(
 class ScoreboardBackend(rcds.backend.BackendScoreboard):
     _project: rcds.Project
     _options: Dict[str, Any]
-    _adminv1: RCTFAdminV1
+    _admin: RCTFAdmin
 
     def __init__(self, project: rcds.Project, options: Dict[str, Any]):
         self._project = project
@@ -40,7 +40,7 @@ class ScoreboardBackend(rcds.backend.BackendScoreboard):
         if not options_schema_validator.is_valid(self._options):
             raise ValueError("Invalid options")
 
-        self._adminv1 = RCTFAdminV1(self._options["url"], self._options["token"])
+        self._admin = RCTFAdmin(self._options["url"], self._options["token"])
 
     def patch_challenge_schema(self, schema: Dict[str, Any]) -> None:
         # Disallow regex flags
@@ -134,7 +134,7 @@ class ScoreboardBackend(rcds.backend.BackendScoreboard):
         for challenge in self._project.challenges.values():
             self.validate_challenge(challenge)
 
-        self.check_admin_bot_environment()
+        self.check_rctf_v2_admin_bot_environment()
 
         for challenge in self._project.challenges.values():
             self.preprocess_challenge(challenge, partial=partial)
@@ -154,7 +154,7 @@ class ScoreboardBackend(rcds.backend.BackendScoreboard):
         # Begin actual commit
         remote_challenges: Set[str] = set(
             c["id"]
-            for c in self._adminv1.list_challenges()
+            for c in self._admin.list_challenges_v1()
             if c.get("managedBy", None) == "rcds"
         )
         for challenge in self._project.challenges.values():
@@ -168,7 +168,7 @@ class ScoreboardBackend(rcds.backend.BackendScoreboard):
         if not partial:
             for chall_id in remote_challenges:
                 print(f"Deleting {chall_id}")
-                self._adminv1.delete_challenge(chall_id)
+                self._admin.delete_challenge_v1(chall_id)
         return True
 
     def validate_challenge(self, challenge: rcds.Challenge) -> None:
@@ -191,15 +191,15 @@ class ScoreboardBackend(rcds.backend.BackendScoreboard):
                     f" \"{admin_bot['file']}\" which does not exist"
                 )
 
-    def check_admin_bot_environment(self) -> None:
+    def check_rctf_v2_admin_bot_environment(self) -> None:
         """
         The k8s backend writes `adminBot.environment` to a Secret. It runs before
         this backend and checks the same things, but this catches projects with
         no k8s backend, where the variables would otherwise be silently dropped.
         """
-        env = collect_rctf_admin_bot_environment(self._project.challenges.values())
+        env = collect_rctf_v2_admin_bot_environment(self._project.challenges.values())
         if env and not any(
-            getattr(backend, "has_rctf_admin_bot_environment", False)
+            getattr(backend, "has_rctf_v2_admin_bot_environment", False)
             for backend in self._project.container_backends.values()
         ):
             raise missing_option_error(env)
@@ -285,12 +285,12 @@ class ScoreboardBackend(rcds.backend.BackendScoreboard):
             file_hashes[filename] = h.hexdigest()
         file_urls: Dict[str, str] = {
             f: u
-            for f, u in self._adminv1.get_url_for_files(file_hashes).items()
+            for f, u in self._admin.get_url_for_files_v1(file_hashes).items()
             if u is not None
         }
         deep_merge(
             file_urls,
-            self._adminv1.create_upload(
+            self._admin.create_upload_v1(
                 {
                     name: am_ctx.get(name).read_bytes()
                     for name in am_ctx.ls()
@@ -302,13 +302,13 @@ class ScoreboardBackend(rcds.backend.BackendScoreboard):
             {"name": name, "url": url} for name, url in file_urls.items()
         ]
 
-        self._adminv1.put_challenge(chall_id, rctf_challenge)
+        self._admin.put_challenge_v1(chall_id, rctf_challenge)
 
         # The v1 API has no admin bot field, so the handler goes through the v2
         # API. Absent key = leave rCTF's current handler alone; null = remove it.
         if "adminBot" in challenge.config:
             code = self.get_admin_bot_code(challenge)
-            self._adminv1.put_challenge_admin_bot(chall_id, code)
+            self._admin.put_challenge_admin_bot_v2(chall_id, code)
 
 
 class BackendsInfo(rcds.backend.BackendsInfo):

@@ -29,14 +29,14 @@ def send(
         ) from None
 
 
-class RCTFAdminV1:
+class RCTFAdmin:
 
-    session: requests.Session
+    session_v1: requests.Session
     # rCTF v2 admin API, used for fields the v1 API cannot carry (admin bot)
     session_v2: requests.Session
 
     def __init__(self, endpoint: str, login_token: Optional[str]):
-        self.session = BaseUrlSession(urljoin(endpoint, "api/v1/admin/"))
+        self.session_v1 = BaseUrlSession(urljoin(endpoint, "api/v1/admin/"))
         self.session_v2 = BaseUrlSession(urljoin(endpoint, "api/v2/admin/"))
 
         if login_token is not None:
@@ -49,7 +49,7 @@ class RCTFAdminV1:
             )
             if login_resp["kind"] == "goodLogin":
                 auth_token = login_resp["data"]["authToken"]
-                self.session.headers["Authorization"] = f"Bearer {auth_token}"
+                self.session_v1.headers["Authorization"] = f"Bearer {auth_token}"
                 self.session_v2.headers["Authorization"] = f"Bearer {auth_token}"
             else:
                 raise ValueError(
@@ -61,15 +61,15 @@ class RCTFAdminV1:
         if response["kind"] not in kinds:
             raise RuntimeError(f"Server error: {response['kind']}")
 
-    def list_challenges(self) -> List[Dict[str, Any]]:
-        r = send(self.session, "GET", "challs", "listing rCTF challenges")
+    def list_challenges_v1(self) -> List[Dict[str, Any]]:
+        r = send(self.session_v1, "GET", "challs", "listing rCTF challenges")
         # rCTF v1 returns goodChallenges; rCTF v2's v1-compat route returns goodAdminChallenges
         self.assertResponseKind(r, "goodChallenges", "goodAdminChallenges")
         return r["data"]
 
-    def put_challenge(self, chall_id: str, data: Dict[str, Any]) -> None:
+    def put_challenge_v1(self, chall_id: str, data: Dict[str, Any]) -> None:
         r = send(
-            self.session,
+            self.session_v1,
             "PUT",
             "challs/" + quote(chall_id),
             f"{chall_id}: uploading challenge",
@@ -77,7 +77,7 @@ class RCTFAdminV1:
         )
         self.assertResponseKind(r, "goodChallengeUpdate")
 
-    def put_challenge_admin_bot(self, chall_id: str, code: Optional[str]) -> None:
+    def put_challenge_admin_bot_v2(self, chall_id: str, code: Optional[str]) -> None:
         """
         Set (or with code=None, remove) a challenge's admin bot handler.
         Requires rCTF v2; rCTF validates the handler with the admin bot worker.
@@ -101,16 +101,16 @@ class RCTFAdminV1:
             )
         self.assertResponseKind(r, "goodChallengeUpdateV2")
 
-    def delete_challenge(self, chall_id: str) -> None:
+    def delete_challenge_v1(self, chall_id: str) -> None:
         r = send(
-            self.session,
+            self.session_v1,
             "DELETE",
             "challs/" + quote(chall_id),
             f"{chall_id}: deleting challenge",
         )
         self.assertResponseKind(r, "goodChallengeDelete")
 
-    def create_upload(self, uploads: Dict[str, bytes]) -> Dict[str, str]:
+    def create_upload_v1(self, uploads: Dict[str, bytes]) -> Dict[str, str]:
         """
         :param uploads: uploads {name: data}
         :return: urls {name: url}
@@ -123,7 +123,7 @@ class RCTFAdminV1:
         ]
         size_mb = sum(len(data) for data in uploads.values()) / 1e6
         r = send(
-            self.session,
+            self.session_v1,
             "POST",
             "upload",
             f"uploading {', '.join(uploads)} ({size_mb:.1f} MB)",
@@ -132,14 +132,14 @@ class RCTFAdminV1:
         self.assertResponseKind(r, "goodFilesUpload")
         return {f["name"]: f["url"] for f in r["data"]}
 
-    def get_url_for_files(self, files: Dict[str, str]) -> Dict[str, Optional[str]]:
+    def get_url_for_files_v1(self, files: Dict[str, str]) -> Dict[str, Optional[str]]:
         """
         :param files: files to get {name: sha256}
         :return: urls {name: url}
         """
         payload = [{"name": name, "sha256": sha256} for name, sha256 in files.items()]
         r = send(
-            self.session,
+            self.session_v1,
             "POST",
             "upload/query",
             "looking up uploaded files",

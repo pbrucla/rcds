@@ -7,28 +7,28 @@ from rcds.project import Project
 
 
 class FakeRCTFAdmin:
-    """Stands in for RCTFAdminV1 so no network calls are made."""
+    """Stands in for RCTFAdmin so no network calls are made."""
 
     def __init__(self, endpoint: str, login_token: Optional[str]):
         self.put_calls: List[Tuple[str, Dict[str, Any]]] = []
         self.admin_bot_calls: List[Tuple[str, Optional[str]]] = []
 
-    def list_challenges(self) -> List[Dict[str, Any]]:
+    def list_challenges_v1(self) -> List[Dict[str, Any]]:
         return []
 
-    def put_challenge(self, chall_id: str, data: Dict[str, Any]) -> None:
+    def put_challenge_v1(self, chall_id: str, data: Dict[str, Any]) -> None:
         self.put_calls.append((chall_id, data))
 
-    def put_challenge_admin_bot(self, chall_id: str, code: Optional[str]) -> None:
+    def put_challenge_admin_bot_v2(self, chall_id: str, code: Optional[str]) -> None:
         self.admin_bot_calls.append((chall_id, code))
 
-    def delete_challenge(self, chall_id: str) -> None:
+    def delete_challenge_v1(self, chall_id: str) -> None:
         raise AssertionError("unexpected delete")
 
-    def get_url_for_files(self, files: Dict[str, str]) -> Dict[str, Optional[str]]:
+    def get_url_for_files_v1(self, files: Dict[str, str]) -> Dict[str, Optional[str]]:
         return {name: None for name in files}
 
-    def create_upload(self, uploads: Dict[str, bytes]) -> Dict[str, str]:
+    def create_upload_v1(self, uploads: Dict[str, bytes]) -> Dict[str, str]:
         return {name: f"https://example.com/{name}" for name in uploads}
 
 
@@ -43,7 +43,7 @@ value: 100
 
 
 def make_project(tmp_path, monkeypatch, challenges: Dict[str, str]) -> Project:
-    monkeypatch.setattr(rctf_backend, "RCTFAdminV1", FakeRCTFAdmin)
+    monkeypatch.setattr(rctf_backend, "RCTFAdmin", FakeRCTFAdmin)
     root = tmp_path / "project"
     root.mkdir()
     (root / "rcds.yaml").write_text("""
@@ -69,7 +69,7 @@ def commit(project: Project) -> FakeRCTFAdmin:
     backend = project.scoreboard_backend
     assert backend is not None
     backend.commit(partial=True)
-    return backend._adminv1  # type: ignore
+    return backend._admin  # type: ignore
 
 
 def test_inline_code_is_uploaded(tmp_path, monkeypatch):
@@ -142,4 +142,4 @@ def test_missing_file_is_rejected_before_upload(tmp_path, monkeypatch):
     assert backend is not None
     with pytest.raises(ValueError, match="does not exist"):
         backend.commit(partial=True)
-    assert backend._adminv1.put_calls == []  # type: ignore
+    assert backend._admin.put_calls == []  # type: ignore

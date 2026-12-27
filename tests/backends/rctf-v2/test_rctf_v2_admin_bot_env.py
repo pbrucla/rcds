@@ -9,9 +9,9 @@ from kubernetes.client.exceptions import ApiException  # type: ignore
 
 import rcds.backends.k8s.backend as k8s_backend
 import rcds.backends.rctf.backend as rctf_backend
-from rcds.backends.k8s.rctf_admin_bot_env import (
+from rcds.backends.k8s.rctf_v2_admin_bot_env import (
     ENV_HASH_ANNOTATION,
-    AdminBotEnvSync,
+    RCTFV2AdminBotEnvSync,
     secret_hash,
 )
 from rcds.cli.deploy import deploy
@@ -21,33 +21,33 @@ from rcds.project import Project
 
 
 class FakeRCTFAdmin:
-    """Stands in for RCTFAdminV1 so no network calls are made."""
+    """Stands in for RCTFAdmin so no network calls are made."""
 
     def __init__(self, endpoint: str, login_token: Optional[str]):
         self.put_calls: List[Tuple[str, Dict[str, Any]]] = []
         self.admin_bot_calls: List[Tuple[str, Optional[str]]] = []
 
-    def list_challenges(self) -> List[Dict[str, Any]]:
+    def list_challenges_v1(self) -> List[Dict[str, Any]]:
         return []
 
-    def put_challenge(self, chall_id: str, data: Dict[str, Any]) -> None:
+    def put_challenge_v1(self, chall_id: str, data: Dict[str, Any]) -> None:
         self.put_calls.append((chall_id, data))
 
-    def put_challenge_admin_bot(self, chall_id: str, code: Optional[str]) -> None:
+    def put_challenge_admin_bot_v2(self, chall_id: str, code: Optional[str]) -> None:
         self.admin_bot_calls.append((chall_id, code))
 
-    def delete_challenge(self, chall_id: str) -> None:
+    def delete_challenge_v1(self, chall_id: str) -> None:
         raise AssertionError("unexpected delete")
 
-    def get_url_for_files(self, files: Dict[str, str]) -> Dict[str, Optional[str]]:
+    def get_url_for_files_v1(self, files: Dict[str, str]) -> Dict[str, Optional[str]]:
         return {name: None for name in files}
 
-    def create_upload(self, uploads: Dict[str, bytes]) -> Dict[str, str]:
+    def create_upload_v1(self, uploads: Dict[str, bytes]) -> Dict[str, str]:
         return {name: f"https://example.com/{name}" for name in uploads}
 
 
 class FakeEnvSync:
-    """Stands in for AdminBotEnvSync so no Kubernetes calls are made."""
+    """Stands in for RCTFV2AdminBotEnvSync so no Kubernetes calls are made."""
 
     def __init__(self, options: Dict[str, Any]):
         self.options = options
@@ -109,8 +109,8 @@ def make_project(
     env_option: bool = True,
 ) -> Tuple[Path, Cluster]:
     cluster = Cluster()
-    monkeypatch.setattr(rctf_backend, "RCTFAdminV1", FakeRCTFAdmin)
-    monkeypatch.setattr(k8s_backend, "AdminBotEnvSync", FakeEnvSync)
+    monkeypatch.setattr(rctf_backend, "RCTFAdmin", FakeRCTFAdmin)
+    monkeypatch.setattr(k8s_backend, "RCTFV2AdminBotEnvSync", FakeEnvSync)
     monkeypatch.setattr(k8s_backend.config, "load_kube_config", lambda **_: None)
     monkeypatch.setattr(k8s_backend, "ensure_seccomp_profiles", lambda *_: None)
     monkeypatch.setattr(k8s_backend, "sync_manifests", cluster.sync_manifests)
@@ -160,17 +160,17 @@ def test_environment_is_merged_and_not_sent_to_rctf(tmp_path, monkeypatch):
         },
     )
     k8s, rctf = commit(load(root))
-    assert k8s._rctf_admin_bot_env_sync.options == {
+    assert k8s._rctf_v2_admin_bot_env_sync.options == {
         "namespace": "rctf",
         "secret": "admin-bot-challenge-env",
     }
-    assert k8s._rctf_admin_bot_env_sync.calls == [
+    assert k8s._rctf_v2_admin_bot_env_sync.calls == [
         ({"CHALL_ONE_PW": "a", "CHALL_TWO_PW": "b", "SHARED": "s"}, False)
     ]
-    for _, data in rctf._adminv1.put_calls:
+    for _, data in rctf._admin.put_calls:
         assert "environment" not in str(data)
     # only the handler code goes to rCTF
-    assert sorted(rctf._adminv1.admin_bot_calls) == [
+    assert sorted(rctf._admin.admin_bot_calls) == [
         ("one", "x"),
         ("three", "x"),
         ("two", "x"),
@@ -182,7 +182,7 @@ def test_partial_deploy_is_passed_through(tmp_path, monkeypatch):
         tmp_path, monkeypatch, {"one": admin_bot({"CHALL_ONE_PW": "a"})}
     )
     k8s, _ = commit(load(root), partial=True)
-    assert k8s._rctf_admin_bot_env_sync.calls == [({"CHALL_ONE_PW": "a"}, True)]
+    assert k8s._rctf_v2_admin_bot_env_sync.calls == [({"CHALL_ONE_PW": "a"}, True)]
 
 
 def test_dry_run_writes_nothing(tmp_path, monkeypatch):
@@ -190,14 +190,14 @@ def test_dry_run_writes_nothing(tmp_path, monkeypatch):
         tmp_path, monkeypatch, {"one": admin_bot({"CHALL_ONE_PW": "a"})}
     )
     k8s, _ = commit(load(root), dry_run=True)
-    assert k8s._rctf_admin_bot_env_sync.calls == []
+    assert k8s._rctf_v2_admin_bot_env_sync.calls == []
 
 
 def test_full_deploy_without_environment_still_syncs(tmp_path, monkeypatch):
     # so variables of removed challenges are pruned from the Secret
     root, _ = make_project(tmp_path, monkeypatch, {"plain": ""})
     k8s, _ = commit(load(root))
-    assert k8s._rctf_admin_bot_env_sync.calls == [({}, False)]
+    assert k8s._rctf_v2_admin_bot_env_sync.calls == [({}, False)]
 
 
 def test_hidden_challenges_are_skipped(tmp_path, monkeypatch):
@@ -207,7 +207,7 @@ def test_hidden_challenges_are_skipped(tmp_path, monkeypatch):
         {"hidden": "visible: false\n" + admin_bot({"CHALL_HIDDEN": "h"})},
     )
     k8s, _ = commit(load(root))
-    assert k8s._rctf_admin_bot_env_sync.calls == [({}, False)]
+    assert k8s._rctf_v2_admin_bot_env_sync.calls == [({}, False)]
 
 
 def test_conflicts_are_rejected_before_any_cluster_change(tmp_path, monkeypatch):
@@ -220,7 +220,7 @@ def test_conflicts_are_rejected_before_any_cluster_change(tmp_path, monkeypatch)
     k8s = project.container_backends["k8s"]
     with pytest.raises(ValueError, match="SHARED` conflicts"):
         k8s.commit()
-    assert k8s._rctf_admin_bot_env_sync.calls == []  # type: ignore
+    assert k8s._rctf_v2_admin_bot_env_sync.calls == []  # type: ignore
     assert cluster.manifest_syncs == 0
 
 
@@ -248,14 +248,14 @@ def test_missing_k8s_backend_is_rejected_by_rctf(tmp_path, monkeypatch):
     assert rctf is not None
     with pytest.raises(ValueError, match="rctfAdminBotEnvironment` option is not"):
         rctf.commit()
-    assert rctf._adminv1.put_calls == []  # type: ignore
+    assert rctf._admin.put_calls == []  # type: ignore
 
 
 def test_no_option_and_no_environment_is_fine(tmp_path, monkeypatch):
     root, _ = make_project(tmp_path, monkeypatch, {"plain": ""}, env_option=False)
     k8s, rctf = commit(load(root))
-    assert k8s._rctf_admin_bot_env_sync is None
-    assert [c[0] for c in rctf._adminv1.put_calls] == ["plain"]
+    assert k8s._rctf_v2_admin_bot_env_sync is None
+    assert [c[0] for c in rctf._admin.put_calls] == ["plain"]
 
 
 @pytest.mark.parametrize(
@@ -284,7 +284,7 @@ def test_deploy_syncs_even_when_k8s_has_no_challenges(tmp_path, monkeypatch, no_
     commits: List[bool] = []
     monkeypatch.setattr(
         k8s_backend.ContainerBackend,
-        "sync_rctf_admin_bot_environment",
+        "sync_rctf_v2_admin_bot_environment",
         lambda self, dry_run=False, partial=False: synced.append((dry_run, partial)),
     )
     monkeypatch.setattr(
@@ -305,7 +305,7 @@ def test_deploy_syncs_even_when_k8s_has_no_challenges(tmp_path, monkeypatch, no_
     assert synced == [(no_docker, True)]  # ...but the Secret is still written
 
 
-# AdminBotEnvSync: writing the Secret and restarting the worker
+# RCTFV2AdminBotEnvSync: writing the Secret and restarting the worker
 
 
 class FakeCore:
@@ -355,7 +355,7 @@ def make_sync(core: FakeCore, apps: FakeApps, deployment: bool = True):
     options = {"namespace": "rctf", "secret": "env"}
     if deployment:
         options["deployment"] = "admin-bot"
-    sync = AdminBotEnvSync(options)
+    sync = RCTFV2AdminBotEnvSync(options)
     sync._core = core
     sync._apps = apps
     return sync

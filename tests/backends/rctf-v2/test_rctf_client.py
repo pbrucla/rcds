@@ -6,7 +6,7 @@ from typing import Iterator
 
 import pytest
 
-from rcds.backends.rctf.rctf import RCTFAdminV1
+from rcds.backends.rctf.rctf import RCTFAdmin
 
 NGINX_413 = (
     "<html>\r\n<head><title>413 Request Entity Too Large</title></head>\r\n"
@@ -47,24 +47,24 @@ class Handler(BaseHTTPRequestHandler):
 
 
 @pytest.fixture
-def rctf() -> Iterator[RCTFAdminV1]:
+def rctf() -> Iterator[RCTFAdmin]:
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        yield RCTFAdminV1(f"http://127.0.0.1:{server.server_address[1]}/", "tok")
+        yield RCTFAdmin(f"http://127.0.0.1:{server.server_address[1]}/", "tok")
     finally:
         server.shutdown()
         server.server_close()
 
 
 def test_json_replies_still_work(rctf):
-    assert rctf.list_challenges() == []
+    assert rctf.list_challenges_v1() == []
 
 
 def test_html_error_page_reports_status_files_and_body(rctf):
     with pytest.raises(RuntimeError) as e:
-        rctf.create_upload({"big.pdf": b"x" * 2_000_000, "small.txt": b"y"})
+        rctf.create_upload_v1({"big.pdf": b"x" * 2_000_000, "small.txt": b"y"})
     assert str(e.value) == (
         "uploading big.pdf, small.txt (2.0 MB) failed: HTTP 413 Request Entity"
         " Too Large, and the response isn't JSON: <html> <head><title>413 Request"
@@ -75,7 +75,7 @@ def test_html_error_page_reports_status_files_and_body(rctf):
 
 def test_empty_error_reply_is_reported(rctf):
     with pytest.raises(RuntimeError) as e:
-        rctf.put_challenge("chall", {"name": "x"})
+        rctf.put_challenge_v1("chall", {"name": "x"})
     assert str(e.value) == (
         "chall: uploading challenge failed: HTTP 502 Bad Gateway, and the"
         " response isn't JSON (empty body)"
@@ -84,7 +84,7 @@ def test_empty_error_reply_is_reported(rctf):
 
 def test_admin_bot_hint_is_kept(rctf):
     with pytest.raises(RuntimeError, match=r"adminBot requires rCTF v2\) failed"):
-        rctf.put_challenge_admin_bot("chall", "x")
+        rctf.put_challenge_admin_bot_v2("chall", "x")
 
 
 def test_connection_failure_names_the_action():
@@ -92,4 +92,4 @@ def test_connection_failure_names_the_action():
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]  # closed once the block ends
     with pytest.raises(RuntimeError, match="^rCTF login failed: "):
-        RCTFAdminV1(f"http://127.0.0.1:{port}/", "tok")
+        RCTFAdmin(f"http://127.0.0.1:{port}/", "tok")

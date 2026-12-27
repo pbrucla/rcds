@@ -13,7 +13,7 @@ import rcds
 ENV_HASH_ANNOTATION = "rcds.redpwn.net/admin-bot-env-hash"
 
 
-def collect_rctf_admin_bot_environment(
+def collect_rctf_v2_admin_bot_environment(
     challenges: Iterable[rcds.Challenge],
 ) -> Dict[str, str]:
     """
@@ -46,7 +46,7 @@ def missing_option_error(env: Dict[str, str]) -> ValueError:
     )
 
 
-class AdminBotEnvSync:
+class RCTFV2AdminBotEnvSync:
     _options: Dict[str, Any]
     _core: Optional[Any]
     _apps: Optional[Any]
