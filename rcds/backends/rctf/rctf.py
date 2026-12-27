@@ -6,6 +6,29 @@ import requests
 from requests_toolbelt.sessions import BaseUrlSession  # type: ignore
 
 
+def send(
+    session: requests.Session, method: str, path: str, action: str, **kwargs: Any
+) -> Any:
+    """
+    Send a request and return its JSON body. Raises with `action`, the HTTP
+    status and the start of the body if the connection fails or the reply isn't
+    JSON (such as an HTML error page from a proxy in front of rCTF).
+    """
+    try:
+        resp = session.request(method, path, **kwargs)
+    except requests.RequestException as e:
+        raise RuntimeError(f"{action} failed: {e}") from e
+    try:
+        return resp.json()
+    except ValueError:
+        status = f"HTTP {resp.status_code} {resp.reason or ''}".strip()
+        body = " ".join(resp.text[:300].split())
+        raise RuntimeError(
+            f"{action} failed: {status}, and the response isn't JSON"
+            + (f": {body}" if body else " (empty body)")
+        ) from None
+
+
 class RCTFAdminV1:
 
     session: requests.Session
@@ -17,9 +40,13 @@ class RCTFAdminV1:
         self.session_v2 = BaseUrlSession(urljoin(endpoint, "api/v2/admin/"))
 
         if login_token is not None:
-            login_resp = requests.post(
-                urljoin(endpoint, "api/v1/auth/login"), json={"teamToken": login_token}
-            ).json()
+            login_resp = send(
+                requests.Session(),
+                "POST",
+                urljoin(endpoint, "api/v1/auth/login"),
+                "rCTF login",
+                json={"teamToken": login_token},
+            )
             if login_resp["kind"] == "goodLogin":
                 auth_token = login_resp["data"]["authToken"]
                 self.session.headers["Authorization"] = f"Bearer {auth_token}"
@@ -35,13 +62,19 @@ class RCTFAdminV1:
             raise RuntimeError(f"Server error: {response['kind']}")
 
     def list_challenges(self) -> List[Dict[str, Any]]:
-        r = self.session.get("challs").json()
+        r = send(self.session, "GET", "challs", "listing rCTF challenges")
         # rCTF v1 returns goodChallenges; rCTF v2's v1-compat route returns goodAdminChallenges
         self.assertResponseKind(r, "goodChallenges", "goodAdminChallenges")
         return r["data"]
 
     def put_challenge(self, chall_id: str, data: Dict[str, Any]) -> None:
-        r = self.session.put("challs/" + quote(chall_id), json={"data": data}).json()
+        r = send(
+            self.session,
+            "PUT",
+            "challs/" + quote(chall_id),
+            f"{chall_id}: uploading challenge",
+            json={"data": data},
+        )
         self.assertResponseKind(r, "goodChallengeUpdate")
 
     def put_challenge_admin_bot(self, chall_id: str, code: Optional[str]) -> None:
@@ -50,17 +83,13 @@ class RCTFAdminV1:
         Requires rCTF v2; rCTF validates the handler with the admin bot worker.
         """
         admin_bot_config = None if code is None else {"code": code}
-        resp = self.session_v2.put(
+        r = send(
+            self.session_v2,
+            "PUT",
             "challs/" + quote(chall_id),
+            f"{chall_id}: admin bot upload (adminBot requires rCTF v2)",
             json={"data": {"adminBotConfig": admin_bot_config}},
         )
-        try:
-            r = resp.json()
-        except ValueError:
-            raise RuntimeError(
-                f"{chall_id}: admin bot upload failed (HTTP {resp.status_code});"
-                " adminBot requires rCTF v2"
-            )
         if r.get("kind") == "badAdminBotConfig":
             raise RuntimeError(
                 f"{chall_id}: rCTF rejected the admin bot handler:"
@@ -73,7 +102,12 @@ class RCTFAdminV1:
         self.assertResponseKind(r, "goodChallengeUpdateV2")
 
     def delete_challenge(self, chall_id: str) -> None:
-        r = self.session.delete("challs/" + quote(chall_id)).json()
+        r = send(
+            self.session,
+            "DELETE",
+            "challs/" + quote(chall_id),
+            f"{chall_id}: deleting challenge",
+        )
         self.assertResponseKind(r, "goodChallengeDelete")
 
     def create_upload(self, uploads: Dict[str, bytes]) -> Dict[str, str]:
@@ -87,7 +121,14 @@ class RCTFAdminV1:
             {"name": name, "data": "data:;base64," + b64encode(data).decode()}
             for name, data in uploads.items()
         ]
-        r = self.session.post("upload", json={"files": payload}).json()
+        size_mb = sum(len(data) for data in uploads.values()) / 1e6
+        r = send(
+            self.session,
+            "POST",
+            "upload",
+            f"uploading {', '.join(uploads)} ({size_mb:.1f} MB)",
+            json={"files": payload},
+        )
         self.assertResponseKind(r, "goodFilesUpload")
         return {f["name"]: f["url"] for f in r["data"]}
 
@@ -97,6 +138,12 @@ class RCTFAdminV1:
         :return: urls {name: url}
         """
         payload = [{"name": name, "sha256": sha256} for name, sha256 in files.items()]
-        r = self.session.post("upload/query", json={"uploads": payload}).json()
+        r = send(
+            self.session,
+            "POST",
+            "upload/query",
+            "looking up uploaded files",
+            json={"uploads": payload},
+        )
         self.assertResponseKind(r, "goodUploadsQuery")
         return {f["name"]: f["url"] for f in r["data"]}
