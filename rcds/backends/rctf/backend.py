@@ -1,4 +1,5 @@
 import os
+from copy import deepcopy
 from hashlib import sha256
 from pathlib import Path
 import re
@@ -14,6 +15,12 @@ from rcds.backends.k8s.rctf_v2_admin_bot_env import (
     missing_option_error,
 )
 
+from .rctf_v2_instancer_config import (
+    RCTF_V2_INSTANCER_CONFIG_SCHEMA,
+    build_rctf_v2_instancer_config,
+    has_image_references,
+    validate_image_references,
+)
 from .rctf import RCTFAdmin
 
 options_schema_validator = DefaultValidatingDraft7Validator(
@@ -127,6 +134,11 @@ class ScoreboardBackend(rcds.backend.BackendScoreboard):
             ],
         }
 
+        # instancerConfig (rCTF v2 only)
+        schema["properties"]["instancerConfig"] = deepcopy(
+            RCTF_V2_INSTANCER_CONFIG_SCHEMA
+        )
+
         schema["required"] += ["author", "category", "tiebreakEligible", "sortWeight"]
 
     def commit(self, dry_run: bool = False, partial: bool = False) -> bool:
@@ -190,6 +202,7 @@ class ScoreboardBackend(rcds.backend.BackendScoreboard):
                     f"{challenge.config['id']}: `adminBot.file` references file"
                     f" \"{admin_bot['file']}\" which does not exist"
                 )
+        validate_image_references(challenge)
 
     def check_rctf_v2_admin_bot_environment(self) -> None:
         """
@@ -304,11 +317,30 @@ class ScoreboardBackend(rcds.backend.BackendScoreboard):
 
         self._admin.put_challenge_v1(chall_id, rctf_challenge)
 
-        # The v1 API has no admin bot field, so the handler goes through the v2
-        # API. Absent key = leave rCTF's current handler alone; null = remove it.
+        # The v1 API has no instancer or admin bot fields, so both go through the
+        # v2 API. Absent key = leave what rCTF has alone; null = remove it.
+        if "instancerConfig" in challenge.config:
+            self.commit_instancer_config_v2(challenge)
+
         if "adminBot" in challenge.config:
             code = self.get_admin_bot_code(challenge)
             self._admin.put_challenge_admin_bot_v2(chall_id, code)
+
+    def commit_instancer_config_v2(self, challenge: rcds.Challenge) -> None:
+        chall_id = challenge.config["id"]
+        if challenge.config["instancerConfig"] is None:
+            self._admin.put_challenge_instancer_config_v2(chall_id, None)
+            return
+        if challenge.extra_build_images is None and has_image_references(challenge):
+            # --no-docker: the images may not have been built or pushed
+            print(
+                f"{chall_id}: not uploading instancerConfig, since it uses rcdsImage"
+                " and containers weren't built"
+            )
+            return
+        self._admin.put_challenge_instancer_config_v2(
+            chall_id, build_rctf_v2_instancer_config(challenge)
+        )
 
 
 class BackendsInfo(rcds.backend.BackendsInfo):

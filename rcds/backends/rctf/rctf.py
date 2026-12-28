@@ -32,7 +32,6 @@ def send(
 class RCTFAdmin:
 
     session_v1: requests.Session
-    # rCTF v2 admin API, used for fields the v1 API cannot carry (admin bot)
     session_v2: requests.Session
 
     def __init__(self, endpoint: str, login_token: Optional[str]):
@@ -98,6 +97,33 @@ class RCTFAdmin:
         if r.get("kind") == "badEndpoint":
             raise RuntimeError(
                 f"{chall_id}: admin bot upload failed; adminBot requires rCTF v2"
+            )
+        self.assertResponseKind(r, "goodChallengeUpdateV2")
+
+    def put_challenge_instancer_config_v2(
+        self, chall_id: str, instancer_config: Optional[Dict[str, Any]]
+    ) -> None:
+        """
+        Set (or with instancer_config=None, remove) a challenge's instancer config.
+        Requires rCTF v2. rCTF keeps the old value of any top-level field that is
+        missing here, so always pass every field, including ones left at their
+        default.
+        """
+        r = send(
+            self.session_v2,
+            "PUT",
+            "challs/" + quote(chall_id),
+            f"{chall_id}: instancer config upload (instancerConfig requires rCTF v2)",
+            json={"data": {"instancerConfig": instancer_config}},
+        )
+        if r.get("kind") == "badInstancerConfig":
+            raise RuntimeError(
+                f"{chall_id}: rCTF rejected the instancer config: {r['data']['error']}"
+            )
+        if r.get("kind") == "badEndpoint":
+            raise RuntimeError(
+                f"{chall_id}: instancer config upload failed; instancerConfig"
+                " requires rCTF v2"
             )
         self.assertResponseKind(r, "goodChallengeUpdateV2")
 

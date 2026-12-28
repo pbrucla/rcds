@@ -71,6 +71,99 @@ worker, which needs its ``rctfAdminBotEnvironment`` option (see
 
 A deploy that sets these variables without that option fails.
 
+``instancerConfig`` (object or null, rCTF v2 only): lets players start their own
+instance of the challenge through one of rCTF's instancers. This is unrelated to the
+``instancer`` backend and its ``instancer`` property, which is the old instancer we
+were using (https://github.com/pbrucla/cyber-instancer).
+
+A minimal useful instancer configuration would be as follows
+
+.. code-block:: yaml
+
+    extraBuilds:
+      app: ./app
+
+    instancerConfig:
+      instancer: k8s
+      timeoutMilliseconds: 600000
+      config:
+        pods:
+          - name: app
+            ports:
+              - port: 8080
+            spec:
+              containers:
+                - name: app
+                  image: { rcdsImage: app }
+      expose:
+        - kind: https
+          hostPrefix: my-web-chall
+          containerName: app
+          containerPort: 8080
+
+- ``instancer`` (required): name of the instancer, as configured in rCTF.
+- ``timeoutMilliseconds`` (required): how long an instance lives.
+- ``config`` (required): the instancer provider's own config. rCTF validates it, and
+  a rejected config stops the deploy with rCTF's error message.
+- ``challengeIntegrationId``: defaults to the challenge's ``id``.
+- ``extendable``: whether players can extend an instance. Defaults to ``true``.
+- ``expose``: ports to expose. ``shouldDisplay`` defaults to ``true`` on each. For
+  the Kubernetes instancer, ``containerName`` is the name of the pod.
+
+For the Kubernetes instancer, the ``config`` field of ``instancerConfig`` allows for significant
+deployment flexibility through the customization of the Kubernetes manifest, such as
+
+.. code-block:: yaml
+
+      config:
+        pods:
+          - name: app
+            ports:
+              - port: 8080
+                protocol: TCP
+            spec:
+              containers:
+                - name: app
+                  image: { rcdsImage: app }
+                  resources:
+                    limits:
+                      cpu: 500m
+                      memory: 128Mi
+                  env:
+                    - name: FLAG
+                      valueFrom:
+                        fieldRef:
+                          fieldPath: metadata.annotations['rctf.osec.io/flag']
+
+Specifically, for the Kubernetes instancer, ``config`` has these fields:
+
+- ``pods`` (optional): list of pods to run. Technical optional, but pls set this, since
+  without it rCTF runs a demo pod (``traefik/whoami``). Each pod has:
+
+  - ``name`` (required): other pods in the instance connect to it by this name.
+  - ``ports`` (required): ports to open to the other pods and to ``expose``. Use ``[]``
+    if nothing connects to the pod. Each entry has:
+
+    - ``port`` (required)
+    - ``protocol`` (optional): ``TCP``, ``UDP`` or ``SCTP``. Defaults to ``TCP``.
+    - ``targetPort`` (optional): port the container listens on. Defaults to ``port``.
+    - ``name`` (optional): Kubernetes requires one if the pod has more than one port.
+
+  - ``spec`` (required): a Kubernetes PodSpec. It needs ``containers``, where ``name``
+    and ``image`` are required and the rest is optional, such as ``env``, ``command``,
+    ``args`` and ``resources``. Currently, there are no CPU or memory limits unless
+    ``resources`` sets them.
+  - ``egress`` (optional): whether the pod can access the Internet. Defaults to
+    ``false``.
+  - ``labels`` (optional): extra labels for the pod.
+
+Build images with ``extraBuilds``, which pushes them without deploying them. Anywhere
+in ``config``, ``{ rcdsImage: <name> }`` is replaced with the full tag of that
+``extraBuilds`` entry. The instancer's cluster has to be able to pull it.
+
+With ``rcds deploy --no-docker``, an ``instancerConfig`` that uses ``rcdsImage`` is
+not uploaded, since the image may not have been pushed.
+
 Options Reference
 -----------------
 

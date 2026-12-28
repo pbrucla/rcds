@@ -1,6 +1,6 @@
 import re
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Callable, Dict, List, cast
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, cast
 
 from ..util import SUPPORTED_EXTENSIONS, deep_merge, find_files
 from .config import ConfigLoader
@@ -59,6 +59,7 @@ class Challenge:
     root: Path
     config: Dict[str, Any]
     context: Dict[str, Any]  # overrides to Jinja context
+    extra_build_images: Optional[Dict[str, str]]
     _asset_manager_context: "AssetManagerContext"
     _asset_sources: List[Callable[["AssetManagerTransaction"], None]]
 
@@ -67,6 +68,7 @@ class Challenge:
         self.root = root
         self.config = config
         self.context = dict()
+        self.extra_build_images = None
         self._asset_manager_context = self.project.asset_manager.create_context(
             self.config["id"]
         )

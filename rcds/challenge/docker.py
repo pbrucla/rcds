@@ -261,12 +261,15 @@ class ContainerManager:
             )
             container_config["image"] = self.containers[name].get_full_tag()
 
+        extra_build_images: Dict[str, str] = dict()
         for name, build_config in self.extra_builds.items():
             config = {"build": build_config}
             self.containers[name] = BuildableContainer(
                 container_manager=self, name=name, config=config
             )
             config["image"] = self.containers[name].get_full_tag()
+            extra_build_images[name] = config["image"]
+        self.challenge.extra_build_images = extra_build_images
 
     def get_docker_image(self, container: Container) -> str:
         image_template = self.project.jinja_env.from_string(
