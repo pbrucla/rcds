@@ -2,6 +2,7 @@ import importlib.metadata
 
 import click
 
+from .check import check
 from .deploy import deploy
 
 
@@ -11,6 +12,7 @@ def cli():
     pass
 
 
+cli.add_command(check)
 cli.add_command(deploy)
 
 

@@ -109,6 +109,12 @@ properties:
             type: string
             description: >-
               Name of file as shown to competitors
+          allowFlag:
+            type: boolean
+            description: >-
+              Don't scan this file for the flag in `rcds check`. Use this if the
+              flag is in the file on purpose, or if the file can't be scanned
+              (e.g. because it is an encrypted archive).
         required:
         - file
         - as
