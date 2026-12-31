@@ -91,7 +91,7 @@ def test_clean(env):
     assert "OK web/chall" in output
 
 
-@pytest.mark.parametrize("flag", [FLAG, {"file": "flag.txt"}, {"regex": r"^flag\{r3al_.*\}$"}])
+@pytest.mark.parametrize("flag", [FLAG, {"file": "flag.txt"}])
 def test_flag_sources(env, flag):
     (env.chall / "flag.txt").write_text(FLAG + "\n")
     env.provide(f"a\nb\n{FLAG}\n", flag=flag)
@@ -106,6 +106,13 @@ def test_flag_sources(env, flag):
 def test_flag_file_provided_directly(env):
     env.provide(FLAG, name="flag.txt", flag={"file": "flag.txt"})
     assert env.run()[0] == 1
+
+
+def test_regex_flag(env):
+    env.config(flag={"regex": "x"})
+    code, output = env.run()
+    assert code == 2
+    assert "`flag.regex` is not supported" in output
 
 
 def test_no_flag(env):
@@ -128,14 +135,6 @@ def test_utf16(env, encoding, padding):
     code, output = env.run()
     assert code == 1
     assert "as UTF-16" in output
-
-
-@pytest.mark.parametrize("position", [-30, -10, 0, 10])
-def test_across_chunks(env, position):
-    env.provide(b"\n" * (scanner.CHUNK_SIZE + position) + FLAG.encode())
-    code, output = env.run()
-    assert code == 1
-    assert f"(line {scanner.CHUNK_SIZE + position + 1})" in output
 
 
 def test_lookalikes_only_warn(env):
@@ -304,14 +303,8 @@ def test_unreadable_member_does_not_hide_leak(env):
     assert "could not check" in output
 
 
-def test_size_limits(env, monkeypatch):
-    monkeypatch.setattr(scanner, "MAX_MEMBER_SIZE", 3 * 1024 * 1024)
+def test_size_limit(env, monkeypatch):
     monkeypatch.setattr(scanner, "MAX_TOTAL_SIZE", 5 * 1024 * 1024)
-    env.provide(make_zip({"a": b"\0" * 4 * 1024 * 1024}))
-    code, output = env.run()
-    assert code == 2
-    assert "larger than 3 MiB" in output
-
     env.provide(make_zip({c: b"\0" * 2 * 1024 * 1024 for c in "abc"}))
     code, output = env.run()
     assert code == 2
@@ -320,7 +313,7 @@ def test_size_limits(env, monkeypatch):
 
 def test_size_limit_ignores_header(env, monkeypatch):
     """The size in the headers is a lie, so it can't be what is checked"""
-    monkeypatch.setattr(scanner, "MAX_MEMBER_SIZE", 1024 * 1024)
+    monkeypatch.setattr(scanner, "MAX_TOTAL_SIZE", 1024 * 1024)
     data = bytearray(make_zip({"a": b"\0" * 4 * 1024 * 1024}))
     struct.pack_into("<I", data, 22, 1)
     struct.pack_into("<I", data, data.index(b"PK\x01\x02") + 24, 1)
@@ -328,11 +321,7 @@ def test_size_limit_ignores_header(env, monkeypatch):
     assert env.run()[0] == 2
 
 
-def test_member_and_depth_limits(env, monkeypatch):
-    monkeypatch.setattr(scanner, "MAX_MEMBERS", 5)
-    env.provide(make_zip({str(i): "" for i in range(6)}))
-    assert env.run()[0] == 2
-
+def test_depth_limit(env, monkeypatch):
     data = b"x"
     for _ in range(4):
         data = gzip.compress(data)

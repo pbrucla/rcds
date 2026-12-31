@@ -16,13 +16,13 @@ from io import BytesIO
 from pathlib import Path
 from typing import BinaryIO, Callable, List, Tuple, cast
 
-from .matcher import CHUNK_SIZE, FlagMatcher
+from .matcher import FlagMatcher
 
 # Limits for everything inside of a single handout
 MAX_DEPTH = 8
-MAX_MEMBERS = 50_000
-MAX_MEMBER_SIZE = 512 * 1024 * 1024
 MAX_TOTAL_SIZE = 1024 * 1024 * 1024
+
+CHUNK_SIZE = 1024 * 1024
 
 DECOMPRESSORS: List[Tuple[bytes, Callable[[BinaryIO], BinaryIO]]] = [
     (b"\x1f\x8b\x08", lambda f: cast(BinaryIO, gzip.GzipFile(fileobj=f, mode="rb"))),
@@ -58,41 +58,31 @@ class _Scanner:
     def __init__(self, matcher: FlagMatcher):
         self.matcher = matcher
         self.report = ScanReport()
-        self._members = 0
         self._total_size = 0
 
-    def _count_member(self) -> None:
-        self._members += 1
-        if self._members > MAX_MEMBERS:
-            raise LimitExceededError(f"more than {MAX_MEMBERS} files in archive")
-
-    def _read(self, stream: BinaryIO) -> BytesIO:
+    def _read(self, stream: BinaryIO) -> bytes:
         """
-        Read an archive member into memory. The limits are for the amount of data
-        that really comes out, since sizes in archive headers can be wrong.
+        Read an archive member into memory. The limit is for the amount of data that
+        really comes out, since sizes in archive headers can be wrong.
         """
         out = BytesIO()
         while True:
             chunk = stream.read(CHUNK_SIZE)
             if not chunk:
-                return out
+                return out.getvalue()
             self._total_size += len(chunk)
-            if out.tell() + len(chunk) > MAX_MEMBER_SIZE:
-                raise LimitExceededError(
-                    f"file in archive is larger than {MAX_MEMBER_SIZE >> 20} MiB"
-                )
             if self._total_size > MAX_TOTAL_SIZE:
                 raise LimitExceededError(
                     f"archive contents are larger than {MAX_TOTAL_SIZE >> 20} MiB"
                 )
             out.write(chunk)
 
-    def scan(self, stream: BinaryIO, name: str, depth: int = 0) -> None:
+    def scan(self, data: bytes, name: str, depth: int = 0) -> None:
         report = self.report
         leaks, lookalikes = len(report.leaks), len(report.lookalikes)
-        matches = self.matcher.search(stream)
+        matches = self.matcher.search(data)
 
-        self._scan_contents(stream, name, depth)
+        self._scan_contents(data, name, depth)
 
         # Uncompressed members also match in the archive itself. The message for
         # the member is more useful, so don't report both.
@@ -101,9 +91,9 @@ class _Scanner:
         if len(report.lookalikes) == lookalikes and matches.lookalikes:
             report.lookalikes.append(f"{name} ({matches.lookalikes}x)")
 
-    def _scan_contents(self, stream: BinaryIO, name: str, depth: int) -> None:
-        stream.seek(0)
-        header = stream.read(512)
+    def _scan_contents(self, data: bytes, name: str, depth: int) -> None:
+        stream = BytesIO(data)
+        header = data[:512]
 
         if header.startswith(GIT_LFS_POINTER):
             self.report.errors.append(
@@ -162,7 +152,6 @@ class _Scanner:
     ) -> Callable[[BinaryIO, str, int], None]:
         def scan(stream: BinaryIO, name: str, depth: int) -> None:
             self._check_depth(depth)
-            self._count_member()
             with decompressor(stream) as fd:
                 contents = self._read(fd)
             self.scan(contents, name, depth)
@@ -173,7 +162,6 @@ class _Scanner:
         with zipfile.ZipFile(stream) as archive:
             self._check_depth(depth)
             for info in archive.infolist():
-                self._count_member()
                 if info.is_dir() and info.file_size == 0:
                     continue
                 member_name = f"{name} -> {info.filename}"
@@ -196,7 +184,6 @@ class _Scanner:
         with tarfile.open(fileobj=stream, mode="r:") as archive:
             for member in archive:
                 self._check_depth(depth)
-                self._count_member()
                 # Links are not followed; their target is scanned by itself if it
                 # is in the archive
                 if not member.isreg():
@@ -216,9 +203,8 @@ def scan_file(path: Path, name: str, matcher: FlagMatcher) -> ScanReport:
     :param FlagMatcher matcher: What to look for
     """
     scanner = _Scanner(matcher)
-    with path.open("rb") as fd:
-        try:
-            scanner.scan(fd, name)
-        except LimitExceededError as e:
-            scanner.report.errors.append(f"{name}: {e}")
+    try:
+        scanner.scan(path.read_bytes(), name)
+    except LimitExceededError as e:
+        scanner.report.errors.append(f"{name}: {e}")
     return scanner.report

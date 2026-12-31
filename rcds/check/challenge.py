@@ -106,12 +106,16 @@ def _create_matcher(
     flag = config["flag"]
     if isinstance(flag, dict):
         if "regex" in flag:
-            return FlagMatcher(flag_regex=flag["regex"], flag_format=flag_format)
+            raise CheckError("`flag.regex` is not supported, only exact flags are")
         flag = _load_flag(root, chall_root, flag["file"])
     flag = flag.strip()
     if not flag:
         raise CheckError("the flag is empty")
-    return FlagMatcher(flag=flag, flag_format=flag_format)
+    return FlagMatcher(flag, flag_format)
+
+
+def _search_text(matcher: FlagMatcher, text: str) -> Matches:
+    return matcher.search(text.encode(errors="surrogatepass"))
 
 
 def _check(
@@ -132,7 +136,7 @@ def _check(
         report.errors += result.errors
         report.warnings += [_lookalike(where) for where in result.lookalikes]
 
-    add_matches("description", matcher.search_text(config["description"]))
+    add_matches("description", _search_text(matcher, config["description"]))
 
     for provide in config.get("provide", []):
         if isinstance(provide, str):
@@ -143,7 +147,7 @@ def _check(
             if provide.get("allowFlag", False):
                 report.notices.append(f"{name}: not scanned because of `allowFlag`")
                 continue
-            if matcher.search_text(name).flags:
+            if _search_text(matcher, name).flags:
                 report.leaks.append(f"{name} (file name)")
             add_file(path, name)
         except CheckError as e:
@@ -154,7 +158,7 @@ def _check(
     admin_bot = config.get("adminBot")
     if isinstance(admin_bot, dict):
         if isinstance(admin_bot.get("code"), str):
-            add_matches("adminBot.code", matcher.search_text(admin_bot["code"]))
+            add_matches("adminBot.code", _search_text(matcher, admin_bot["code"]))
         if isinstance(admin_bot.get("file"), str):
             try:
                 add_file(
