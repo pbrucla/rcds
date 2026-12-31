@@ -21,6 +21,7 @@ from rcds import errors
 
 from ..util import deep_merge, load_any
 from ..util.jsonschema import DefaultValidatingDraft7Validator
+from ..util.paths import PathEscapeError, resolve_within
 
 if TYPE_CHECKING:
     from rcds import Project
@@ -41,8 +42,43 @@ class TargetFileNotFoundError(TargetNotFoundError):
         self.target = target
 
 
+class TargetFileOutsideProjectError(errors.ValidationError):
+    pass
+
+
 class InvalidFlagError(errors.ValidationError):
     pass
+
+
+def apply_defaults(
+    project_config: Dict[str, Any], config: Dict[str, Any]
+) -> Dict[str, Any]:
+    """
+    Apply project-level defaults to a challenge config
+    """
+    try:
+        root_defaults = deepcopy(project_config["defaults"])
+    except KeyError:
+        # No defaults present
+        return config
+
+    container_defaults = root_defaults.pop("containers", None)
+    expose_defaults = root_defaults.pop("expose", None)
+
+    # Array types with no sensible defaults - ignore them
+    root_defaults.pop("provide", None)
+
+    config = deep_merge(root_defaults, config)
+    if container_defaults is not None and "containers" in config:
+        for container_name, container_config in config["containers"].items():
+            config["containers"][container_name] = deep_merge(
+                dict(), container_defaults, container_config
+            )
+    if expose_defaults is not None and "expose" in config:
+        for expose_config in config["expose"].values():
+            for i, expose_port in enumerate(expose_config):
+                expose_config[i] = deep_merge(dict(), expose_defaults, expose_port)
+    return config
 
 
 class ConfigLoader:
@@ -77,34 +113,6 @@ class ConfigLoader:
             schema=self.config_schema, format_checker=jsonschema.draft7_format_checker
         )
 
-    def _apply_defaults(self, config: Dict[str, Any]) -> Dict[str, Any]:
-        """
-        Apply project-level defaults
-        """
-        try:
-            root_defaults = deepcopy(self.project.config["defaults"])
-        except KeyError:
-            # No defaults present
-            return config
-
-        container_defaults = root_defaults.pop("containers", None)
-        expose_defaults = root_defaults.pop("expose", None)
-
-        # Array types with no sensible defaults - ignore them
-        root_defaults.pop("provide", None)
-
-        config = deep_merge(root_defaults, config)
-        if container_defaults is not None and "containers" in config:
-            for container_name, container_config in config["containers"].items():
-                config["containers"][container_name] = deep_merge(
-                    dict(), container_defaults, container_config
-                )
-        if expose_defaults is not None and "expose" in config:
-            for expose_config in config["expose"].values():
-                for i, expose_port in enumerate(expose_config):
-                    expose_config[i] = deep_merge(dict(), expose_defaults, expose_port)
-        return config
-
     def parse_config(
         self, config_file: Path
     ) -> Iterable[Union[errors.ValidationError, Dict[str, Any]]]:
@@ -121,7 +129,7 @@ class ConfigLoader:
         relative_path = root.resolve().relative_to(self.project.root.resolve())
         config = load_any(config_file)
 
-        config = self._apply_defaults(config)
+        config = apply_defaults(self.project.config, config)
 
         if len(relative_path.parts) >= 2:
             # default category name is the parent of the challenge directory
@@ -175,7 +183,14 @@ class ConfigLoader:
                         f = Path(f)
                     else:
                         f = Path(f["file"])
-                    if not (root / f).is_file():
+                    try:
+                        f_resolved = resolve_within(self.project.root, root, str(f))
+                    except PathEscapeError as e:
+                        yield TargetFileOutsideProjectError(
+                            f'`provide` references file "{str(f)}", but {e}'
+                        )
+                        continue
+                    if not f_resolved.is_file():
                         yield TargetFileNotFoundError(
                             f'`provide` references file "{str(f)}" which does not '
                             f"exist",
@@ -185,7 +200,15 @@ class ConfigLoader:
                 if isinstance(config["flag"], dict):
                     if "file" in config["flag"]:
                         f = Path(config["flag"]["file"])
-                        f_resolved = root / f
+                        try:
+                            f_resolved = resolve_within(self.project.root, root, str(f))
+                        except PathEscapeError as e:
+                            yield TargetFileOutsideProjectError(
+                                f'`flag.file` references file "{str(f)}", but {e}'
+                            )
+                            # The config is invalid, so there is no flag to check
+                            yield config
+                            return
                         if f_resolved.is_file():
                             with f_resolved.open("r") as fd:
                                 flag = fd.read().strip()
@@ -200,9 +223,8 @@ class ConfigLoader:
                     if self._flag_regex is not None and not self._flag_regex.match(
                         config["flag"]
                     ):
-                        yield InvalidFlagError(
-                            f'Flag "{config["flag"]}" does not match the flag format'
-                        )
+                        # Don't include the flag, since this ends up in CI logs
+                        yield InvalidFlagError("Flag does not match the flag format")
                     if config["flag"].count("\n") > 0:
                         warn(
                             RuntimeWarning(

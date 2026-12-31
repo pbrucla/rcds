@@ -210,5 +210,6 @@ class TestFlagFormat:
         errors = list(errors)
         error_messages = [str(e) for e in errors]
         assert len(errors) != 0
-        assert 'Flag "flag{1234}" does not match the flag format' in error_messages
+        assert "Flag does not match the flag format" in error_messages
+        assert not any("flag{1234}" in message for message in error_messages)
         assert sum([1 for e in errors if isinstance(e, config.InvalidFlagError)]) == 1

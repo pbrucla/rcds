@@ -9,6 +9,7 @@ import rcds
 import rcds.backend
 from rcds.util import deep_merge, load_any
 from rcds.util.jsonschema import DefaultValidatingDraft7Validator
+from rcds.util.paths import PathEscapeError, resolve_within
 
 from rcds.backends.k8s.rctf_v2_admin_bot_env import (
     collect_rctf_v2_admin_bot_environment,
@@ -196,7 +197,15 @@ class ScoreboardBackend(rcds.backend.BackendScoreboard):
                 )
         admin_bot = challenge.config.get("adminBot")
         if isinstance(admin_bot, dict) and "file" in admin_bot:
-            path = challenge.root / admin_bot["file"]
+            try:
+                path = resolve_within(
+                    self._project.root, challenge.root, admin_bot["file"]
+                )
+            except PathEscapeError as e:
+                raise ValueError(
+                    f"{challenge.config['id']}: `adminBot.file` references file"
+                    f" \"{admin_bot['file']}\", but {e}"
+                )
             if not path.is_file():
                 raise ValueError(
                     f"{challenge.config['id']}: `adminBot.file` references file"
