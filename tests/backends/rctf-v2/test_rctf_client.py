@@ -2,7 +2,7 @@ import json
 import socket
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Iterator
+from typing import Iterator, Optional
 
 import pytest
 
@@ -19,9 +19,11 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def reply(self, status: int, body: str, content_type: str) -> None:
+    def reply(
+        self, status: int, body: str, content_type: str, reason: Optional[str] = None
+    ) -> None:
         data = body.encode()
-        self.send_response(status)
+        self.send_response(status, reason)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
@@ -39,7 +41,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/v1/auth/login":
             self.json("goodLogin", {"authToken": "t"})
         elif self.path == "/api/v1/admin/upload":
-            self.reply(413, NGINX_413, "text/html")
+            # Python 3.13 changed its default reason for 413, so set the one that
+            # nginx sends
+            self.reply(413, NGINX_413, "text/html", "Request Entity Too Large")
 
     def do_PUT(self):
         self.rfile.read(int(self.headers["Content-Length"]))
