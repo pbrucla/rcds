@@ -1,4 +1,3 @@
-import base64
 import bz2
 import gzip
 import io
@@ -122,23 +121,13 @@ def test_empty_flag(env, flag):
     assert env.run()[0] == 2
 
 
-@pytest.mark.parametrize("padding", range(6))
-@pytest.mark.parametrize(
-    "encode,label",
-    [
-        (lambda b: base64.b64encode(b), "base64"),
-        (lambda b: base64.urlsafe_b64encode(b), "base64"),
-        (lambda b: b.hex().encode(), "hex"),
-        (lambda b: b.hex().upper().encode(), "hex"),
-        (lambda b: b.decode().encode("utf-16-le"), "UTF-16"),
-        (lambda b: b.decode().encode("utf-16-be"), "UTF-16"),
-    ],
-)
-def test_encodings(env, encode, label, padding):
-    env.provide(encode(b"A" * padding + FLAG.encode() + b"B" * (padding % 4)))
+@pytest.mark.parametrize("encoding", ["utf-16-le", "utf-16-be"])
+@pytest.mark.parametrize("padding", [b"", b"A"])
+def test_utf16(env, encoding, padding):
+    env.provide(padding + FLAG.encode(encoding))
     code, output = env.run()
     assert code == 1
-    assert f"as {label}" in output
+    assert "as UTF-16" in output
 
 
 @pytest.mark.parametrize("position", [-30, -10, 0, 10])

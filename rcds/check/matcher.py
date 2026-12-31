@@ -3,7 +3,6 @@ Searching a stream of bytes for a flag
 """
 
 import re
-from base64 import b64encode, urlsafe_b64encode
 from dataclasses import dataclass, field
 from io import BytesIO
 from typing import BinaryIO, Dict, List, Optional, Pattern, Set
@@ -11,8 +10,6 @@ from typing import BinaryIO, Dict, List, Optional, Pattern, Set
 CHUNK_SIZE = 1024 * 1024
 # The longest regex match that is guaranteed to be found across two chunks
 REGEX_WINDOW = 4096
-# Encoded flags shorter than this are too likely to show up by chance
-MIN_BASE64_LENGTH = 8
 
 
 @dataclass
@@ -21,22 +18,6 @@ class Matches:
     flags: List[str] = field(default_factory=list)
     # How many other strings match the project's flag format
     lookalikes: int = 0
-
-
-def _base64_needles(data: bytes) -> Set[bytes]:
-    """
-    Get what the base64 of anything that contains `data` has to contain. There
-    are three options, depending on the position of `data` modulo 3.
-    """
-    needles = set()
-    for offset, start in ((0, 0), (1, 2), (2, 3)):
-        # Only keep characters that aren't affected by the surrounding data
-        end = (offset + len(data)) * 8 // 6
-        for encode in (b64encode, urlsafe_b64encode):
-            needle = encode(b"\0" * offset + data)[start:end]
-            if len(needle) >= MIN_BASE64_LENGTH:
-                needles.add(needle)
-    return needles
 
 
 def _compile_unanchored(regex: str) -> Pattern[bytes]:
@@ -66,14 +47,10 @@ class FlagMatcher:
         self._flag = flag
         self._needles = dict()
         if flag is not None:
-            data = flag.encode()
-            for needle in _base64_needles(data):
-                self._needles[needle] = "base64"
-            self._needles[data.hex().encode()] = "hex"
-            self._needles[data.hex().upper().encode()] = "hex"
+            self._needles[flag.encode()] = ""
+            # .NET and some Windows programs store strings as UTF-16
             self._needles[flag.encode("utf-16-le")] = "UTF-16"
             self._needles[flag.encode("utf-16-be")] = "UTF-16"
-            self._needles[data] = ""
         self._flag_regex = (
             _compile_unanchored(flag_regex) if flag_regex is not None else None
         )
